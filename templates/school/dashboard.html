@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1>Welcome, {{ user.first_name|default:user.username }}</h1>
+<div class="stats">
+  <div class="card stat"><b>{{ students }}{% if limit %}<small class="muted"> / {{ limit }}</small>{% endif %}</b><span>Active students ({{ school.get_plan_display }} plan)</span></div>
+  <div class="card stat"><b>{{ classes }}</b><span>Classes</span></div>
+  <div class="card stat"><b>{{ present }} / {{ marked }}</b><span>Present today (of marked)</span></div>
+  {% if user.role == 'admin' or user.role == 'accountant' %}
+  <div class="card stat"><b>{{ outstanding }}</b><span>Outstanding fees</span></div>
+  {% endif %}
+</div>
+{% endblock %}

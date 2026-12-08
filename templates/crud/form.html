@@ -1,0 +1,9 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="card" style="max-width:560px">
+  <h1>{{ title }}</h1>
+  <form method="post" class="stack">{% csrf_token %}{{ form.as_div }}
+    <button type="submit">Save</button> <a class="btn ghost" href="{{ list_url }}">Cancel</a>
+  </form>
+</div>
+{% endblock %}

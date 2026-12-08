@@ -1,0 +1,8 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="card">
+  <h1>Sign in{% if request.school %} to {{ request.school.name }}{% endif %}</h1>
+  <form method="post" class="stack">{% csrf_token %}{{ form.as_div }}<button type="submit">Sign in</button></form>
+  <p class="muted">New school? <a href="{% url 'signup' %}">Create your school</a></p>
+</div>
+{% endblock %}

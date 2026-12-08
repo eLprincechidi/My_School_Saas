@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% if request.school %}{{ request.school.name }}{% else %}School Manager{% endif %}{% endblock %}</title>
+<style>
+:root{--bg:#f6f7fb;--card:#fff;--ink:#1c2333;--muted:#667085;--line:#e4e7ee;--brand:#2f5bea;--brand-ink:#fff;--bad:#c0392b;--ok:#1e8e5a}
+@media (prefers-color-scheme:dark){:root{--bg:#10131c;--card:#181c28;--ink:#e8ebf3;--muted:#9aa3b5;--line:#2a3042;--brand:#5b82ff;--brand-ink:#0b0f1a;--bad:#ff7b6b;--ok:#4cd08e}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--brand);text-decoration:none}a:hover{text-decoration:underline}
+.layout{display:flex;min-height:100vh}
+nav.side{width:220px;background:var(--card);border-right:1px solid var(--line);padding:20px 14px;flex-shrink:0}
+nav.side .brand{font-weight:700;font-size:16px;margin:0 8px 18px}
+nav.side a{display:block;padding:8px 10px;border-radius:8px;color:var(--ink)}
+nav.side a:hover{background:var(--bg);text-decoration:none}
+nav.side .who{margin:22px 8px 0;color:var(--muted);font-size:13px}
+main{flex:1;padding:28px;max-width:1100px;min-width:0}
+h1{font-size:22px;margin:0 0 18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin-bottom:20px}
+.stat b{display:block;font-size:26px}.stat span{color:var(--muted);font-size:13px}
+.head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.head h1{margin:0}
+.btn,button{background:var(--brand);color:var(--brand-ink);border:0;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer;display:inline-block}
+.btn.ghost,button.ghost{background:transparent;color:var(--brand);border:1px solid var(--line)}
+.btn.danger{background:var(--bad)}.btn:hover{text-decoration:none;opacity:.9}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.scroll{overflow-x:auto}
+input,select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);max-width:100%}
+input[type=radio],input[type=checkbox]{padding:0}
+form.stack>div{margin-bottom:14px}form.stack label{display:block;font-weight:600;margin-bottom:4px}
+.helptext{color:var(--muted);font-size:13px}.errorlist{color:var(--bad);list-style:none;padding:0;margin:4px 0}
+.msg{padding:10px 14px;border-radius:8px;margin-bottom:12px;background:var(--card);border:1px solid var(--line)}
+.msg.success{border-color:var(--ok)}.msg.error{border-color:var(--bad)}
+.pill{padding:2px 8px;border-radius:99px;background:var(--bg);border:1px solid var(--line);font-size:12px}
+.row-actions a{margin-right:10px}.muted{color:var(--muted)}
+.auth{max-width:420px;margin:7vh auto;padding:0 16px}
+@media(max-width:720px){.layout{flex-direction:column}nav.side{width:auto;display:flex;flex-wrap:wrap;gap:4px;padding:10px}nav.side .brand,nav.side .who{display:none}main{padding:16px}}
+</style>
+</head>
+<body>
+{% if user.is_authenticated and request.school %}
+<div class="layout">
+<nav class="side">
+  <div class="brand">{{ request.school.name }}</div>
+  <a href="{% url 'dashboard' %}">Dashboard</a>
+  {% if user.role == 'admin' or user.role == 'teacher' %}
+    <a href="{% url 'students_list' %}">Students</a>
+    <a href="{% url 'classes_list' %}">Classes</a>
+    <a href="{% url 'attendance' %}">Attendance</a>
+    <a href="{% url 'exams_list' %}">Exams</a>
+    <a href="{% url 'results' %}">Results</a>
+  {% endif %}
+  {% if user.role == 'admin' %}<a href="{% url 'subjects_list' %}">Subjects</a>{% endif %}
+  {% if user.role == 'admin' or user.role == 'accountant' %}<a href="{% url 'invoices_list' %}">Fees</a>{% endif %}
+  {% if user.role == 'admin' %}<a href="{% url 'staff_list' %}">Staff</a>{% endif %}
+  <div class="who">{{ user }} · {{ user.get_role_display }}
+    <form method="post" action="{% url 'logout' %}" style="margin-top:8px">{% csrf_token %}<button class="ghost" type="submit">Log out</button></form>
+  </div>
+</nav>
+<main>
+{% else %}<main class="auth">{% endif %}
+{% for m in messages %}<div class="msg {{ m.tags }}">{{ m }}</div>{% endfor %}
+{% block content %}{% endblock %}
+</main>
+{% if user.is_authenticated and request.school %}</div>{% endif %}
+</body>
+</html>

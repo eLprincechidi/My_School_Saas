@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="head"><h1>{{ object.full_name }} <span class="pill">{{ object.admission_no }}</span></h1>
+  <a class="btn ghost" href="{% url 'students_list' %}">← Students</a></div>
+<div class="stats">
+  <div class="card stat"><b>{{ object.classroom|default:"—" }}</b><span>Class</span></div>
+  <div class="card stat"><b>{% if attendance_rate is None %}—{% else %}{{ attendance_rate }}%{% endif %}</b><span>Attendance rate</span></div>
+  <div class="card stat"><b>{{ object.guardian_name|default:"—" }}</b><span>Guardian {{ object.guardian_phone }}</span></div>
+</div>
+<div class="card scroll" style="margin-bottom:18px"><h3 style="margin-top:0">Results</h3>
+<table><tr><th>Exam</th><th>Subject</th><th>Score</th><th>Grade</th></tr>
+{% for r in results %}<tr><td>{{ r.exam.name }}</td><td>{{ r.subject }}</td><td>{{ r.score }}</td><td>{{ r.grade }}</td></tr>
+{% empty %}<tr><td colspan="4" class="muted">No results yet.</td></tr>{% endfor %}</table></div>
+{% if user.role == 'admin' %}
+<div class="card scroll"><h3 style="margin-top:0">Fees</h3>
+<table><tr><th>Invoice</th><th>Amount</th><th>Paid</th><th>Balance</th><th>Status</th></tr>
+{% for i in invoices %}<tr><td>{{ i.title }}</td><td>{{ i.amount }}</td><td>{{ i.paid }}</td><td>{{ i.balance }}</td><td>{{ i.status_label }}</td></tr>
+{% empty %}<tr><td colspan="5" class="muted">No invoices.</td></tr>{% endfor %}</table></div>
+{% endif %}
+{% endblock %}

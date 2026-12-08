@@ -1,0 +1,8 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="card" style="max-width:560px">
+  <h1>Delete “{{ object }}”?</h1>
+  <p class="muted">This also removes records that depend on it (attendance, results, invoices).</p>
+  <form method="post">{% csrf_token %}<button class="btn danger" type="submit">Yes, delete</button> <a class="btn ghost" href="{{ list_url }}">Cancel</a></form>
+</div>
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1>Attendance</h1>
+<form method="get" class="card" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px">
+  <select name="classroom" required><option value="">Select class…</option>
+    {% for c in classrooms %}<option value="{{ c.id }}" {% if c.id == classroom_id %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+  <input type="date" name="date" value="{{ day|date:'Y-m-d' }}">
+  <button type="submit">Load</button>
+</form>
+{% if students %}
+<form method="post" class="card scroll">{% csrf_token %}
+  <input type="hidden" name="classroom" value="{{ classroom_id }}"><input type="hidden" name="date" value="{{ day|date:'Y-m-d' }}">
+  <table>{% for s in students %}<tr><td>{{ s.full_name }}</td><td>
+    {% for code, label in statuses %}<label style="margin-right:12px"><input type="radio" name="status_{{ s.id }}" value="{{ code }}" {% if s.current == code %}checked{% endif %}> {{ label }}</label>{% endfor %}
+  </td></tr>{% endfor %}</table>
+  <p><button type="submit">Save attendance</button></p>
+</form>
+{% elif classroom_id %}<p class="muted">No active students in this class.</p>{% endif %}
+{% endblock %}
