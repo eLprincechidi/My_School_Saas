@@ -1,205 +1,211 @@
-from decimal import Decimal, InvalidOperation
-
-from django.contrib import messages
-from django.contrib.auth.decorators import login_required
-from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Sum
-from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.utils.dateparse import parse_date
-from django.utils.functional import cached_property
-from django.views import View
-from django.views.generic import CreateView, DetailView
+from django_filters import rest_framework as df
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+
+from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from accounts.models import User
-from tenants.mixins import RoleRequiredMixin
-from .crud import make_crud
-from .forms import (ClassRoomForm, ExamForm, InvoiceForm, PaymentForm, StaffForm, StudentForm,
-                    SubjectForm)
-from .models import (Attendance, ClassRoom, Exam, FeeInvoice, Payment, Result, Student, Subject)
+from tenants.api import TenantViewSet
+from . import serializers as s
+from .models import (Announcement, Attendance, ClassRoom, Exam, FeeInvoice, Payment, Result, Student,
+                     Subject)
 
+ADMIN = ("admin",)
 STAFF = ("admin", "teacher")
+FEES = ("admin", "accountant")
+ALL = ("admin", "teacher", "accountant")
 
 
-def _int(v):
-    return int(v) if v and str(v).isdigit() else None
+class ClassRoomViewSet(TenantViewSet):
+    queryset = ClassRoom.objects.all()
+    serializer_class = s.ClassRoomSerializer
+    read_roles, write_roles = STAFF, ADMIN
+    select = ("teacher",)
+    search_fields = ["name"]
 
 
-def _student_limit(school):
-    limit = school.student_limit
-    if limit is not None and Student.objects.filter(school=school, is_active=True).count() >= limit:
-        return f"Your {school.get_plan_display()} plan allows {limit} active students. Upgrade to add more."
+class SubjectViewSet(TenantViewSet):
+    queryset = Subject.objects.all()
+    serializer_class = s.SubjectSerializer
+    read_roles, write_roles = STAFF, ADMIN
+    search_fields = ["name", "code"]
 
 
-CRUD = {
-    "students": make_crud(Student, StudentForm, "students", "Students",
-                          [("Adm. no", "admission_no"), ("Name", "full_name"), ("Class", "classroom"),
-                           ("Guardian", "guardian_name"), ("Phone", "guardian_phone"), ("Active", "is_active")],
-                          select=("classroom",), search=("first_name", "last_name", "admission_no"),
-                          detail="student_detail", can_create=_student_limit),
-    "classes": make_crud(ClassRoom, ClassRoomForm, "classes", "Classes",
-                         [("Class", "name"), ("Class teacher", "teacher")], select=("teacher",)),
-    "subjects": make_crud(Subject, SubjectForm, "subjects", "Subjects", [("Subject", "name"), ("Code", "code")]),
-    "exams": make_crud(Exam, ExamForm, "exams", "Exams",
-                       [("Exam", "name"), ("Class", "classroom"), ("Date", "date")],
-                       write=STAFF, select=("classroom",)),
-    "invoices": make_crud(FeeInvoice, InvoiceForm, "invoices", "Fees & invoices",
-                          [("Student", "student"), ("Title", "title"), ("Amount", "amount"), ("Paid", "paid"),
-                           ("Balance", "balance"), ("Due", "due_date"), ("Status", "status_label")],
-                          read=("admin", "accountant"), write=("admin", "accountant"),
-                          select=("student",), prefetch=("payments",), search=("title", "student__last_name"),
-                          extra=("Record payment", "payment_create")),
-    "staff": make_crud(User, StaffForm, "staff", "Staff",
-                       [("Username", "username"), ("Name", "get_full_name"), ("Role", "get_role_display"),
-                        ("Email", "email")]),
-}
+class StudentViewSet(TenantViewSet):
+    queryset = Student.objects.all()
+    serializer_class = s.StudentSerializer
+    read_roles, write_roles = ALL, ADMIN
+    select = ("classroom", "user")
+    search_fields = ["first_name", "last_name", "admission_no"]
+    filterset_fields = ["classroom", "is_active"]
 
+    @extend_schema(request=s.StudentAccountSerializer, responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["post", "delete"])
+    def account(self, request, pk=None):
+        """POST: create (or reset the password of) the student's portal login. DELETE: remove it."""
+        student = self.get_object()
+        if request.method == "DELETE":
+            if student.user_id:
+                student.user.delete()
+            return Response(status=204)
+        ser = s.StudentAccountSerializer(data=request.data, context={"student": student})
+        ser.is_valid(raise_exception=True)
+        created = not student.user_id
+        with transaction.atomic():
+            user = student.user or User(school=request.user.school, role=User.Role.STUDENT,
+                                        first_name=student.first_name, last_name=student.last_name)
+            user.username = ser.validated_data["username"]
+            user.set_password(ser.validated_data["password"])
+            user.save()
+            if created:
+                student.user = user
+                student.save(update_fields=["user"])
+        return Response({"username": user.username}, status=201 if created else 200)
 
-@login_required
-def dashboard(request):
-    school = request.school
-    if school is None:
-        if request.user.is_superuser:
-            return redirect("admin:index")
-        raise PermissionDenied
-    today = timezone.localdate()
-    billed = FeeInvoice.objects.filter(school=school).aggregate(t=Sum("amount"))["t"] or 0
-    paid = Payment.objects.filter(school=school).aggregate(t=Sum("amount"))["t"] or 0
-    marked = Attendance.objects.filter(school=school, date=today)
-    return render(request, "school/dashboard.html", {
-        "school": school,
-        "students": Student.objects.filter(school=school, is_active=True).count(),
-        "classes": ClassRoom.objects.filter(school=school).count(),
-        "present": marked.filter(status__in=["P", "L"]).count(),
-        "marked": marked.count(),
-        "outstanding": billed - paid,
-        "limit": school.student_limit,
-    })
-
-
-class StudentDetail(RoleRequiredMixin, DetailView):
-    roles = STAFF
-    template_name = "school/student_detail.html"
-
-    def get_queryset(self):
-        return Student.objects.filter(school=self.request.school).select_related("classroom")
-
-    def get_context_data(self, **kw):
-        ctx = super().get_context_data(**kw)
-        s = self.object
-        att = s.attendance.all()
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["get"])
+    def report(self, request, pk=None):
+        """Profile with results, attendance rate and (for admins/accountants) invoices."""
+        student = self.get_object()
+        att = student.attendance.all()
         total = att.count()
-        ctx["results"] = s.results.select_related("exam", "subject").order_by("exam__date", "subject__name")
-        ctx["attendance_rate"] = round(100 * att.filter(status__in=["P", "L"]).count() / total) if total else None
-        ctx["invoices"] = s.invoices.prefetch_related("payments")
-        return ctx
+        present = att.filter(status__in=["P", "L"]).count()
+        results = student.results.select_related("exam", "subject").order_by("exam__date", "subject__name")
+        invoices = []
+        if request.user.role in FEES:
+            qs = student.invoices.select_related("student").prefetch_related("payments")
+            invoices = s.InvoiceSerializer(qs, many=True, context=self.get_serializer_context()).data
+        return Response({
+            "student": self.get_serializer(student).data,
+            "attendance_rate": round(100 * present / total) if total else None,
+            "results": [{"exam": r.exam.name, "subject": r.subject.name, "score": r.score, "grade": r.grade}
+                        for r in results],
+            "invoices": invoices,
+        })
 
 
-class AttendanceView(RoleRequiredMixin, View):
-    roles = STAFF
-    template = "school/attendance.html"
+class ExamViewSet(TenantViewSet):
+    queryset = Exam.objects.all()
+    serializer_class = s.ExamSerializer
+    read_roles, write_roles = STAFF, STAFF
+    select = ("classroom",)
+    search_fields = ["name"]
+    filterset_fields = ["classroom"]
 
-    def _context(self, request, data):
-        classrooms = ClassRoom.objects.filter(school=request.school)
-        try:
-            day = parse_date(data.get("date") or "") or timezone.localdate()
-        except ValueError:
-            day = timezone.localdate()
-        ctx = {"classrooms": classrooms, "day": day, "statuses": Attendance.Status.choices, "classroom_id": None}
-        cid = _int(data.get("classroom"))
-        if cid:
-            classroom = get_object_or_404(classrooms, pk=cid)
-            students = list(classroom.students.filter(school=request.school, is_active=True))
-            existing = dict(Attendance.objects.filter(school=request.school, date=day, student__in=students)
-                            .values_list("student_id", "status"))
-            for s in students:
-                s.current = existing.get(s.id, "P")
-            ctx.update(classroom_id=classroom.id, students=students)
-        return ctx
 
+class ResultViewSet(TenantViewSet):
+    queryset = Result.objects.all()
+    serializer_class = s.ResultSerializer
+    read_roles, write_roles = STAFF, STAFF
+    select = ("student", "subject", "exam")
+    filterset_fields = ["exam", "subject", "student"]
+
+    @extend_schema(request=s.BulkResultsSerializer, responses=OpenApiTypes.OBJECT)
+    @action(detail=False, methods=["post"])
+    def bulk(self, request):
+        """Upsert one score per student for an exam + subject."""
+        ser = s.BulkResultsSerializer(data=request.data, context=self.get_serializer_context())
+        ser.is_valid(raise_exception=True)
+        return Response({"saved": ser.save(request.user.school)})
+
+
+class AttendanceFilter(df.FilterSet):
+    classroom = df.NumberFilter(field_name="student__classroom")
+
+    class Meta:
+        model = Attendance
+        fields = ["date", "student", "classroom"]
+
+
+class AttendanceViewSet(TenantViewSet):
+    queryset = Attendance.objects.all()
+    serializer_class = s.AttendanceSerializer
+    read_roles, write_roles = STAFF, STAFF
+    select = ("student",)
+    filterset_class = AttendanceFilter
+
+    @extend_schema(request=s.AttendanceMarkSerializer, responses=OpenApiTypes.OBJECT)
+    @action(detail=False, methods=["post"])
+    def mark(self, request):
+        """Record attendance for a whole class on one date."""
+        ser = s.AttendanceMarkSerializer(data=request.data, context=self.get_serializer_context())
+        ser.is_valid(raise_exception=True)
+        return Response({"saved": ser.save(request.user.school)})
+
+
+class InvoiceViewSet(TenantViewSet):
+    queryset = FeeInvoice.objects.all()
+    serializer_class = s.InvoiceSerializer
+    read_roles = write_roles = FEES
+    select = ("student",)
+    prefetch = ("payments",)
+    search_fields = ["title", "student__first_name", "student__last_name", "student__admission_no"]
+    filterset_fields = ["student"]
+
+
+class PaymentViewSet(TenantViewSet):
+    """Payments are append-only (create / delete, no edits)."""
+    queryset = Payment.objects.all()
+    serializer_class = s.PaymentSerializer
+    read_roles = write_roles = FEES
+    filterset_fields = ["invoice"]
+    http_method_names = ["get", "post", "delete", "head", "options"]
+
+
+class StaffViewSet(TenantViewSet):
+    queryset = User.objects.filter(role__in=User.STAFF_ROLES).order_by("username")
+    serializer_class = s.StaffSerializer
+    read_roles = write_roles = ADMIN
+    search_fields = ["username", "first_name", "last_name", "email"]
+    filterset_fields = ["role"]
+
+    def destroy(self, request, *args, **kwargs):
+        if self.get_object().pk == request.user.pk:
+            raise ValidationError({"detail": "You cannot delete your own account."})
+        return super().destroy(request, *args, **kwargs)
+
+
+class ParentViewSet(TenantViewSet):
+    queryset = User.objects.filter(role=User.Role.PARENT).order_by("last_name", "username")
+    serializer_class = s.ParentSerializer
+    read_roles = write_roles = ADMIN
+    prefetch = ("guardianships__student",)
+    search_fields = ["username", "first_name", "last_name", "email", "phone"]
+
+
+class AnnouncementViewSet(TenantViewSet):
+    queryset = Announcement.objects.select_related("author")
+    serializer_class = s.AnnouncementSerializer
+    read_roles = write_roles = STAFF
+    search_fields = ["title", "body"]
+
+    def perform_create(self, serializer):
+        serializer.save(author=self.request.user)
+
+
+class DashboardView(APIView):
+    read_roles = ALL  # staff dashboard; portal users use /api/portal/
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
-        return render(request, self.template, self._context(request, request.GET))
-
-    def post(self, request):
-        ctx = self._context(request, request.POST)
-        valid = {c for c, _ in Attendance.Status.choices}
-        for s in ctx.get("students", []):
-            status = request.POST.get(f"status_{s.id}")
-            if status in valid:
-                Attendance.objects.update_or_create(student=s, date=ctx["day"],
-                                                    defaults={"status": status, "school": request.school})
-        messages.success(request, f"Attendance saved for {ctx['day']:%d %b %Y}.")
-        return render(request, self.template, self._context(request, request.POST))
-
-
-class ResultsEntryView(RoleRequiredMixin, View):
-    roles = STAFF
-    template = "school/results_entry.html"
-
-    def _context(self, request, data):
-        exams = Exam.objects.filter(school=request.school).select_related("classroom")
-        subjects = Subject.objects.filter(school=request.school)
-        eid, sid = _int(data.get("exam")), _int(data.get("subject"))
-        ctx = {"exams": exams, "subjects": subjects, "exam_id": eid, "subject_id": sid}
-        if eid and sid:
-            exam, subject = get_object_or_404(exams, pk=eid), get_object_or_404(subjects, pk=sid)
-            students = list(Student.objects.filter(school=request.school, classroom=exam.classroom, is_active=True))
-            existing = dict(Result.objects.filter(exam=exam, subject=subject).values_list("student_id", "score"))
-            for s in students:
-                s.score = existing.get(s.id, "")
-            ctx.update(exam=exam, subject=subject, students=students)
-        return ctx
-
-    def get(self, request):
-        return render(request, self.template, self._context(request, request.GET))
-
-    def post(self, request):
-        ctx = self._context(request, request.POST)
-        saved = 0
-        for s in ctx.get("students", []):
-            raw = request.POST.get(f"score_{s.id}", "").strip()
-            if not raw:
-                continue
-            try:
-                score = Decimal(raw)
-                if not Decimal(0) <= score <= Decimal(100):
-                    raise InvalidOperation
-            except InvalidOperation:
-                messages.error(request, f"Invalid score for {s.full_name}: scores must be 0–100.")
-                continue
-            Result.objects.update_or_create(exam=ctx["exam"], student=s, subject=ctx["subject"],
-                                            defaults={"score": score, "school": request.school})
-            saved += 1
-        if saved:
-            messages.success(request, f"Saved {saved} score(s).")
-        return render(request, self.template, self._context(request, request.POST))
-
-
-class PaymentCreate(RoleRequiredMixin, CreateView):
-    roles = ("admin", "accountant")
-    form_class = PaymentForm
-    template_name = "crud/form.html"
-
-    @cached_property
-    def invoice(self):
-        return get_object_or_404(FeeInvoice.objects.prefetch_related("payments"),
-                                 pk=self.kwargs["pk"], school=self.request.school)
-
-    def get_form_kwargs(self):
-        kw = super().get_form_kwargs()
-        kw.update(school=self.request.school, invoice=self.invoice)
-        return kw
-
-    def get_context_data(self, **kw):
-        ctx = super().get_context_data(**kw)
-        ctx.update(title=f"Record payment – {self.invoice} (balance {self.invoice.balance})",
-                   list_url="/invoices/")
-        return ctx
-
-    def form_valid(self, form):
-        messages.success(self.request, "Payment recorded.")
-        return super().form_valid(form)
-
-    def get_success_url(self):
-        from django.urls import reverse
-        return reverse("invoices_list")
+        school = request.user.school
+        today = timezone.localdate()
+        marked = Attendance.objects.filter(school=school, date=today)
+        data = {
+            "students": Student.objects.filter(school=school, is_active=True).count(),
+            "classes": ClassRoom.objects.filter(school=school).count(),
+            "present_today": marked.filter(status__in=["P", "L"]).count(),
+            "marked_today": marked.count(),
+            "student_limit": school.student_limit,
+            "plan": school.plan,
+        }
+        if request.user.role in FEES:
+            billed = FeeInvoice.objects.filter(school=school).aggregate(t=Sum("amount"))["t"] or 0
+            paid = Payment.objects.filter(school=school).aggregate(t=Sum("amount"))["t"] or 0
+            data["outstanding_fees"] = billed - paid
+        return Response(data)

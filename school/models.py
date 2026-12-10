@@ -212,3 +212,32 @@ class Payment(TenantModel):
     method = models.CharField(max_length=10, choices=Method.choices, default=Method.CASH)
     paid_on = models.DateField(default=timezone.localdate)
     reference = models.CharField(max_length=80, blank=True)
+
+    class Meta:
+        ordering = ["-paid_on", "-id"]
+
+
+class Guardianship(TenantModel):
+    """Links a parent/guardian login to a child. One parent can have many children and vice versa."""
+    parent = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="guardianships")
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="guardianships")
+    relationship = models.CharField(max_length=40, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["parent", "student"], name="uniq_guardianship")]
+
+
+class Announcement(TenantModel):
+    class Audience(models.TextChoices):
+        ALL = "all", "Everyone"
+        STUDENTS = "students", "Students"
+        PARENTS = "parents", "Parents"
+
+    title = models.CharField(max_length=150)
+    body = models.TextField()
+    audience = models.CharField(max_length=10, choices=Audience.choices, default=Audience.ALL)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]

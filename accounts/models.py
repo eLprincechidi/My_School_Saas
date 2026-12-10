@@ -9,6 +9,13 @@ class User(AbstractUser):
         ACCOUNTANT = "accountant", "Accountant"
         STUDENT = "student", "Student"
 
+
+        STAFF_ROLES = [
+            Role.ADMIN,
+            Role.TEACHER,
+            Role.ACCOUNTANT,
+        ]
+
     school = models.ForeignKey("tenants.School", null=True, blank=True,
                                on_delete=models.CASCADE, related_name="users")
     role = models.CharField(max_length=12, choices=Role.choices, default=Role.ADMIN)
