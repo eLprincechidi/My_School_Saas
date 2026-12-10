@@ -1,13 +1,13 @@
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 from tenants.models import TenantModel
 
 
 def letter_grade(score):
-    for cutoff, grade in ((70, "A"), (60, "B"), (50, "C"), (40, "D")):
+    for cutoff, grade in ((70, "A"), (60, "B"), (50, "C"), (45, "D"), (40, "E")):
         if score >= cutoff:
             return grade
     return "F"
@@ -38,12 +38,34 @@ class Subject(TenantModel):
         return self.name
 
 
+
+
 class Student(TenantModel):
-    admission_no = models.CharField(max_length=30)
+    admission_no = models.CharField(
+        max_length=20,
+        editable=False,
+        blank=True
+    )
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="student_profile",
+        null=True,
+        blank=True
+    )
+
     first_name = models.CharField(max_length=60)
     last_name = models.CharField(max_length=60)
-    classroom = models.ForeignKey(ClassRoom, null=True, blank=True, on_delete=models.SET_NULL,
-                                  related_name="students", verbose_name="Class")
+
+    classroom = models.ForeignKey(
+        ClassRoom,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="students"
+    )
+
     date_of_birth = models.DateField(null=True, blank=True)
     guardian_name = models.CharField(max_length=120, blank=True)
     guardian_phone = models.CharField(max_length=30, blank=True)
@@ -51,7 +73,41 @@ class Student(TenantModel):
 
     class Meta:
         ordering = ["last_name", "first_name"]
-        constraints = [models.UniqueConstraint(fields=["school", "admission_no"], name="uniq_admission_per_school")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["school", "admission_no"],
+                name="uniq_admission_per_school"
+            )
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.pk and not self.admission_no:
+            year = timezone.now().year
+
+            with transaction.atomic():
+                sequence, _ = AdmissionSequence.objects.get_or_create(
+                    school=self.school,
+                    year=year
+                )
+
+                sequence = AdmissionSequence.objects.select_for_update().get(
+                    pk=sequence.pk
+                )
+
+                sequence.last_number += 1
+                sequence.save(update_fields=["last_number"])
+
+                school_prefix = self.school.name[:3].upper()
+
+
+                self.admission_no = (
+                    f"{school_prefix}/{year}/{sequence.last_number:04d}"
+                )
+
+                super().save(*args, **kwargs)
+                return
+
+        super().save(*args, **kwargs)
 
     @property
     def full_name(self):
@@ -59,6 +115,18 @@ class Student(TenantModel):
 
     def __str__(self):
         return f"{self.admission_no} – {self.full_name}"
+
+
+class AdmissionSequence(TenantModel):
+    year = models.PositiveIntegerField()
+    last_number = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["school", "year", "last_number"], name="unique_admission_sequence_per_school")]
+
+
+        def __str__(self):
+            return f"{self.school} - {self.year}: {self.last_number}"
 
 
 class Attendance(TenantModel):
@@ -105,7 +173,7 @@ class Result(TenantModel):
 
 class FeeInvoice(TenantModel):
     student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="invoices")
-    title = models.CharField(max_length=120, help_text="e.g. Term 1 tuition")
+    title = models.CharField(max_length=120, help_text="e.g. First Term Fees")
     amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(0)])
     due_date = models.DateField()
     created_at = models.DateTimeField(auto_now_add=True)

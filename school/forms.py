@@ -24,7 +24,7 @@ class SubjectForm(TenantModelForm):
 class StudentForm(TenantModelForm):
     class Meta:
         model = Student
-        fields = ["admission_no", "first_name", "last_name", "classroom", "date_of_birth",
+        fields = ["first_name", "last_name", "classroom", "date_of_birth",
                   "guardian_name", "guardian_phone", "is_active"]
 
 

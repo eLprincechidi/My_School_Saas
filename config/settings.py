@@ -20,6 +20,7 @@ INSTALLED_APPS = [
     "tenants",
     "accounts",
     "school",
+    "students",
 ]
 
 MIDDLEWARE = [
