@@ -1,6 +1,7 @@
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 
+
 class RolePermission(BasePermission):
     """Authenticated member of an active school + role check.
 

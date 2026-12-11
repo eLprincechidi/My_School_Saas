@@ -8,13 +8,16 @@ class User(AbstractUser):
         TEACHER = "teacher", "Teacher"
         ACCOUNTANT = "accountant", "Accountant"
         STUDENT = "student", "Student"
+        PARENT = "parent", "Parent / guardians"
 
 
-        STAFF_ROLES = [
-            Role.ADMIN,
-            Role.TEACHER,
-            Role.ACCOUNTANT,
-        ]
+    STAFF_ROLES = (
+        "admin"
+        "teacher"
+        "accountant")
+
+    PORTAL_ROLES = ("student", "parent")
+
 
     school = models.ForeignKey("tenants.School", null=True, blank=True,
                                on_delete=models.CASCADE, related_name="users")
@@ -24,3 +27,5 @@ class User(AbstractUser):
 
     def __str__(self):
         return self.get_full_name() or self.username
+
+    phone = models.CharField(max_length=15, blank=True)

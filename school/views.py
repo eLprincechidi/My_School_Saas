@@ -3,7 +3,7 @@ from django.db.models import Sum
 from django.utils import timezone
 from django_filters import rest_framework as df
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import extend_schema, extend_schema_view
 
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -209,3 +209,4 @@ class DashboardView(APIView):
             paid = Payment.objects.filter(school=school).aggregate(t=Sum("amount"))["t"] or 0
             data["outstanding_fees"] = billed - paid
         return Response(data)
+
