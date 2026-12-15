@@ -9,7 +9,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Announcement, Attendance, Student, letter_grade
-
 PORTAL = ("student", "parent")
 
 
