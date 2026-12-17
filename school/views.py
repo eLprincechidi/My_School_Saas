@@ -9,12 +9,14 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.permissions import IsAuthenticated
+from tenants.permissions import RolePermission
 
 from accounts.models import User
 from tenants.api import TenantViewSet
 from . import serializers as s
 from .models import (Announcement, Attendance, ClassRoom, Exam, FeeInvoice, Payment, Result, Student,
-                     Subject)
+                     Subject, Guardianship)
 
 ADMIN = ("admin",)
 STAFF = ("admin", "teacher")
@@ -37,13 +39,32 @@ class SubjectViewSet(TenantViewSet):
     search_fields = ["name", "code"]
 
 
+class StudentDashboardView(APIView):
+    permission_classes = [IsAuthenticated, RolePermission]
+
+    read_roles = ("student",)
+    write_roles = ()
+
+    def get(self, request):
+        student = Student.objects.get(user=request.user)
+
+        return Response({
+            "student": student.full_name,
+            "admission_no": student.admission_no,
+            "classroom": student.classroom.name,
+        })
+
+
+
+
 class StudentViewSet(TenantViewSet):
     queryset = Student.objects.all()
     serializer_class = s.StudentSerializer
-    read_roles, write_roles = ALL, ADMIN
+    read_roles, write_roles =ALL, ADMIN
     select = ("classroom", "user")
     search_fields = ["first_name", "last_name", "admission_no"]
     filterset_fields = ["classroom", "is_active"]
+
 
     @extend_schema(request=s.StudentAccountSerializer, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["post", "delete"])
@@ -210,3 +231,24 @@ class DashboardView(APIView):
             data["outstanding_fees"] = billed - paid
         return Response(data)
 
+class PortalDashboardView(APIView):
+    read_roles = ("student", "parent")
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        user = request.user
+        if user.role == User.Role.STUDENT:
+            student = Student.objects.get(user=request.user)
+            invoices = FeeInvoice.objects.filter(student=student).aggregate(t=Sum("amount"))["t"] or 0
+            paid = Payment.objects.filter(invoice_student=student).aggregate(t=Sum("amount"))["t"] or 0
+            return Response({
+                "student": student.full_name,
+                "admission_no": student.admission_no,
+                "classroom": student.classroom.name,
+                "outstanding_fees": invoices - paid
+            })
+        elif user.role == User.Role.PARENT:
+            parent = Guardianship.objects.get(user=request.user)
+            return Response({
+                "parent": parent.full_name,
+                "children": [child.full_name for child in parent.children.all()]
+            })
